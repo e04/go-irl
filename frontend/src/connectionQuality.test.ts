@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { nextConnectionQuality } from "./connectionQuality";
+import {
+  nextConnectionQuality,
+  readRetransmissionThresholds,
+} from "./connectionQuality";
+
+describe("readRetransmissionThresholds", () => {
+  it.each([
+    ["retransOfflinePercent=45", 45, 5],
+    ["retransOnlinePercent=10", 20, 10],
+    ["retransOfflinePercent=45&retransOnlinePercent=0", 20, 5],
+    ["retransOfflinePercent=100&retransOnlinePercent=10", 100, 10],
+    ["retransOfflinePercent=101&retransOnlinePercent=10", 20, 5],
+  ])("reads %s as offline %i and online %i", (query, offline, online) => {
+    expect(readRetransmissionThresholds(new URLSearchParams(query))).toEqual({
+      offline,
+      online,
+    });
+  });
+});
 
 describe("nextConnectionQuality", () => {
   it("keeps the current state until the history is full", () => {

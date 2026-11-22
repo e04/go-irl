@@ -119,6 +119,8 @@ First, configure OBS to receive the stream and use the bridge for stats and scen
       - `wsport=8888`: Tells the bridge to connect to the WebSocket on port **8888**.
       - `onlineSceneName=ONLINE`: The name of your "good connection" scene.
       - `offlineSceneName=OFFLINE`: The name of your "bad connection" scene.
+      - `retransOfflinePercent=20`: Switch offline after three consecutive samples at or above this percentage of received packets being retransmissions.
+      - `retransOnlinePercent=5`: After switching offline due to retransmissions, switch back after three consecutive samples below this percentage. After a statistics timeout, the app returns online once it has three fresh samples unless all three meet the offline threshold. The thresholds must satisfy `0 < online < offline <= 100`. Invalid settings use both defaults.
       - `type=simple`: The display type for stats. Can be `simple`, `graph`, or `none`.
 
         | type   |                                                                                                                                                        |

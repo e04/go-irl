@@ -1,5 +1,6 @@
 import { Graph } from "./Graph";
 import { SimpleText } from "./SimpleText";
+import { readRetransmissionThresholds } from "./connectionQuality";
 import { useWebSocket } from "./useWebSocket";
 
 function App() {
@@ -14,6 +15,7 @@ function App() {
 
   const { samples: data, isDisconnected } = useWebSocket({
     url: ENDPOINT,
+    retransmissionThresholds: readRetransmissionThresholds(urlParams),
     onConnected: () => {
       // The online scene is restored by onGoodConnection once enough stats
       // confirm the link is healthy, not merely on reconnect.
