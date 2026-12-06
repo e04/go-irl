@@ -31,7 +31,12 @@ var (
 	verbose = flag.Bool("verbose", false, "Enable verbose logging in srtla (server/standalone)")
 
 	cliMode = flag.Bool("cli", false, "Use plain log output instead of the interactive terminal UI")
+
+	showVersion = flag.Bool("version", false, "Print the version and exit")
 )
+
+// version is set at release build time with -ldflags "-X main.version=<tag>".
+var version = "dev"
 
 var logo = `
  ██████╗   ██████╗         ██╗ ██████╗  ██╗     
@@ -77,6 +82,10 @@ func makeSRTURL(host string, port int, mode, passphrase, streamID string) string
 
 func main() {
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("go-irl", version)
+		return
+	}
 	cfg := configFromFlags()
 
 	if *cliMode || !isInteractiveTerminal() {
@@ -95,6 +104,7 @@ func isInteractiveTerminal() bool {
 
 func runCLI(cfg config) {
 	fmt.Println(logo)
+	log.Printf("go-irl %s", version)
 
 	if err := cfg.validate(); err != nil {
 		log.Fatalf("ERROR: %v", err)

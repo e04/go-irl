@@ -6,12 +6,19 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/test.yml
+
   build-posix:
     name: Build (Linux & macOS)
+    needs: test
     runs-on: ubuntu-latest
+    env:
+      LDFLAGS: -X main.version=${{ github.ref_name }}
 
     steps:
       - name: Checkout code
@@ -20,7 +27,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v4
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -48,7 +55,7 @@ jobs:
           GOARCH: arm64
         run: |
           mkdir -p dist/macos-arm64
-          go build -o dist/macos-arm64/go-irl
+          go build -ldflags "$LDFLAGS" -o dist/macos-arm64/go-irl
 
       - name: Build for Linux x64
         env:
@@ -56,7 +63,7 @@ jobs:
           GOARCH: amd64
         run: |
           mkdir -p dist/linux-x64
-          go build -o dist/linux-x64/go-irl
+          go build -ldflags "$LDFLAGS" -o dist/linux-x64/go-irl
 
       - name: Build for Linux ARM64
         env:
@@ -64,7 +71,7 @@ jobs:
           GOARCH: arm64
         run: |
           mkdir -p dist/linux-arm64
-          go build -o dist/linux-arm64/go-irl
+          go build -ldflags "$LDFLAGS" -o dist/linux-arm64/go-irl
 
       - name: Make POSIX binaries executable
         run: |
@@ -87,7 +94,10 @@ jobs:
 
   build-windows:
     name: Build Windows x64
+    needs: test
     runs-on: windows-latest
+    env:
+      LDFLAGS: -X main.version=${{ github.ref_name }}
 
     steps:
       - name: Checkout code
@@ -96,7 +106,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v4
         with:
-          go-version: "1.24"
+          go-version-file: go.mod
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -124,7 +134,7 @@ jobs:
           GOARCH: amd64
         run: |
           mkdir dist\windows-x64
-          go build -o dist\windows-x64\go-irl.exe
+          go build -ldflags "$env:LDFLAGS" -o dist\windows-x64\go-irl.exe
           Compress-Archive -Path dist\windows-x64\go-irl.exe, README.md -DestinationPath dist\go-irl-windows-x64.zip
 
       - name: Upload artifacts
@@ -137,6 +147,8 @@ jobs:
     name: Create Release
     needs: [build-posix, build-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Download artifacts
@@ -145,8 +157,9 @@ jobs:
           path: dist
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           files: dist/**/*.zip
+          generate_release_notes: true
           draft: false
           prerelease: false
