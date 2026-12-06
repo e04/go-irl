@@ -9,16 +9,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
 import {
   type ConnectionQuality,
-  RETRANS_RATE_HISTORY_SIZE,
+  type SwitchPolicy,
+  historySize,
   nextConnectionQuality,
+  readSwitchPolicy,
+  switchMetricValue,
 } from "../src/connectionQuality";
-import { retransRate } from "../src/stats";
+import { type StatsMessage, retransRate, toSample } from "../src/stats";
 import { FakeWebSocket } from "../src/test/helpers";
 import { WebSocketMessageSchema } from "../src/types";
 
+type Qualities = ConnectionQuality | ConnectionQuality[];
+
 type Capture = {
   test: string;
-  expect: { quality: ConnectionQuality | ConnectionQuality[] };
+  expect: { quality: Qualities; lossQuality: Qualities };
   messages: unknown[];
 };
 
@@ -29,19 +34,26 @@ const captures: Capture[] = dir
       .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")))
   : [];
 
-// The distinct connection qualities the Browser Source passes through.
-function qualityTransitions(rates: number[]): ConnectionQuality[] {
+// The distinct connection qualities the Browser Source passes through when
+// it switches on policy.
+function qualityTransitions(
+  readers: StatsMessage[],
+  policy: SwitchPolicy
+): ConnectionQuality[] {
   const history: number[] = [];
   let quality: ConnectionQuality = "unknown";
   const seen: ConnectionQuality[] = [];
-  for (const rate of rates) {
-    history.push(rate);
-    if (history.length > RETRANS_RATE_HISTORY_SIZE) history.shift();
-    quality = nextConnectionQuality(quality, history);
+  readers.forEach((message, i) => {
+    const sample = toSample(message, i > 0 ? readers[i - 1] : null, 0);
+    const value = switchMetricValue(policy, sample);
+    if (value === null) return;
+    history.push(value);
+    if (history.length > historySize(policy)) history.shift();
+    quality = nextConnectionQuality(quality, history, policy);
     if (quality !== "unknown" && seen[seen.length - 1] !== quality) {
       seen.push(quality);
     }
-  }
+  });
   return seen;
 }
 
@@ -56,6 +68,9 @@ describe.skipIf(!dir)("statistics captured from go-irl", () => {
       p.success && p.data.type === "reader" ? [p.data] : []
     );
     const expected = ([] as ConnectionQuality[]).concat(capture.expect.quality);
+    const expectedLoss = ([] as ConnectionQuality[]).concat(
+      capture.expect.lossQuality
+    );
     const rates = readers.map((m, i) =>
       retransRate(m.stats, i > 0 ? readers[i - 1].stats : null)
     );
@@ -75,13 +90,21 @@ describe.skipIf(!dir)("statistics captured from go-irl", () => {
     });
 
     it("drives connection quality as expected", () => {
-      expect(
-        qualityTransitions(rates.filter((rate) => rate !== null))
-      ).toEqual(expected);
+      const { policy } = readSwitchPolicy(
+        new URLSearchParams("switchMetric=retrans")
+      );
+      expect(qualityTransitions(readers, policy)).toEqual(expected);
+    });
+
+    it("drives connection quality as expected in loss mode", () => {
+      const { policy } = readSwitchPolicy(
+        new URLSearchParams("switchMetric=loss")
+      );
+      expect(qualityTransitions(readers, policy)).toEqual(expectedLoss);
     });
 
     it("switches scenes and shows the latest stats", () => {
-      window.history.replaceState(null, "", "/app?type=simple");
+      window.history.replaceState(null, "", "/app?type=simple&switchMetric=retrans");
       const setCurrentScene = vi.fn();
       vi.stubGlobal("obsstudio", { setCurrentScene });
       const { container } = render(<App />);

@@ -17,7 +17,7 @@ per link, so the tests can take a link down or make every link lossy.
 | `TestStandaloneIdleLinksStayUp` | Keepalive echo keeps links up before going live |
 | `TestStandaloneLinkFailover` | A dead link loses no data, times out in go-irl and rejoins the same group |
 | `TestStandaloneLossReflectedInStats` | 30% loss on every link shows up in `PktRecvLossRate` and clears afterwards |
-| `TestStandaloneSenderReconnect` | Stats stop while the sender is gone (offline scene) and a new session is picked up |
+| `TestStandaloneSenderReconnect` | Stats report the stall when the sender drops (offline scene), stop once SRT gives up, and a new session is picked up |
 | `TestServerClientRelay` | Server/client relay: stream and upstream stats reach the client; wrong or missing passphrases and a second publisher are rejected |
 | `TestServerPublisherReconnect` | A reconnecting phone reaches the client without restarting either side |
 

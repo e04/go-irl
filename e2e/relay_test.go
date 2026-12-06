@@ -118,7 +118,7 @@ func TestServerClientRelay(t *testing.T) {
 		if st.Accumulated.PktRecv < uint64(r.client.sink.received(1))/2 {
 			t.Errorf("upstream PktRecv = %d but client received %d messages", st.Accumulated.PktRecv, r.client.sink.received(1))
 		}
-		r.client.ws.dump(t, map[string]any{"quality": "good", "disconnected": false})
+		r.client.ws.dump(t, map[string]any{"quality": "good", "lossQuality": "good", "disconnected": false})
 	})
 
 	t.Run("client with wrong passphrase gets nothing", func(t *testing.T) {

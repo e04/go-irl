@@ -167,6 +167,9 @@ func TestSRTRelaySendsUpstreamStatisticsToCallingClient(t *testing.T) {
 		if message.Stats.Accumulated.PktRecv == 0 {
 			t.Fatal("upstream statistics did not include received packets")
 		}
+		if message.Delivery == nil || message.Delivery.Delivered == 0 {
+			t.Fatalf("upstream statistics did not count delivered packets: %+v", message.Delivery)
+		}
 		snap := relay.snapshot()
 		if snap.PublisherAddr == "" || snap.Stats == nil {
 			t.Fatalf("snapshot has no publisher: %+v", snap)

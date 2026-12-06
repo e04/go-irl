@@ -1,9 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeWebSocket, makeStatsMessage, StatsStream } from "./test/helpers";
+import { readSwitchPolicy } from "./connectionQuality";
 import { useWebSocket } from "./useWebSocket";
 
 const URL = "ws://localhost:8888/ws";
+const retrans = readSwitchPolicy(
+  new URLSearchParams("switchMetric=retrans")
+).policy;
 
 function setup() {
   const callbacks = {
@@ -12,7 +16,7 @@ function setup() {
     onPoorConnection: vi.fn(),
     onGoodConnection: vi.fn(),
   };
-  const hook = renderHook(() => useWebSocket({ url: URL, ...callbacks }));
+  const hook = renderHook(() => useWebSocket({ url: URL, switchPolicy: retrans, ...callbacks }));
   return { ...callbacks, hook };
 }
 

@@ -110,9 +110,18 @@ export const LinkStatsSchema = z.object({
   rxBytes: z.number(),
 });
 
+// Counted by go-irl from the sequence numbers gosrt delivers, over one SRT
+// connection. skipped is what SRT could not recover in time, which gosrt's own
+// statistics leave out. Absent from older go-irl versions.
+export const DeliveryStatsSchema = z.object({
+  delivered: z.number(),
+  skipped: z.number(),
+});
+
 export const WebSocketMessageSchema = z.object({
   timestamp: z.string(),
   type: z.enum(["reader", "writer"]),
   stats: StatisticsSchema,
   links: z.array(LinkStatsSchema).optional(),
+  delivery: DeliveryStatsSchema.optional(),
 });

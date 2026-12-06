@@ -22,6 +22,12 @@ export type StatsSample = {
   // late or duplicate arrivals. null when there is no comparable previous
   // sample or nothing arrived in between.
   retransRate: number | null;
+  // Share of the packets delivered or skipped since the previous sample that
+  // SRT could not recover, in percent. null when there is no comparable
+  // previous sample or none were due, for example while the stream stalls.
+  lossRate: number | null;
+  // No packet arrived since the previous sample of the same connection.
+  stalled: boolean;
   // Each SRTLA link's share of the bytes received since the previous sample,
   // ordered by link ID. Empty when unknown.
   links: LinkShare[];
@@ -45,6 +51,41 @@ export function retransRate(
     return null;
   }
   return (retrans / recv) * 100;
+}
+
+export function lossRate(
+  current: StatsMessage,
+  previous: StatsMessage | null
+): number | null {
+  const now = current.delivery;
+  const before = previous?.delivery;
+  if (
+    previous == null ||
+    now == null ||
+    before == null ||
+    current.stats.MsTimeStamp <= previous.stats.MsTimeStamp
+  ) {
+    return null;
+  }
+  const delivered = now.delivered - before.delivered;
+  const skipped = now.skipped - before.skipped;
+  // Counters going backwards means a new SRT connection.
+  if (delivered < 0 || skipped < 0) {
+    return null;
+  }
+  const due = delivered + skipped;
+  return due === 0 ? null : (skipped / due) * 100;
+}
+
+export function stalled(
+  current: Statistics,
+  previous: Statistics | null
+): boolean {
+  return (
+    previous != null &&
+    current.MsTimeStamp > previous.MsTimeStamp &&
+    current.Accumulated.PktRecv === previous.Accumulated.PktRecv
+  );
 }
 
 export function linkShares(
@@ -79,6 +120,8 @@ export function toSample(
     bitrate: message.stats.Instantaneous.MbpsRecvRate,
     rtt: message.stats.Instantaneous.MsRTT,
     retransRate: retransRate(message.stats, previous?.stats ?? null),
+    lossRate: lossRate(message, previous),
+    stalled: stalled(message.stats, previous?.stats ?? null),
     links: linkShares(message, previous),
   };
 }

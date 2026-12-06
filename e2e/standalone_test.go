@@ -87,7 +87,7 @@ func TestStandaloneBonding(t *testing.T) {
 				t.Errorf("Accumulated.PktRecv went backwards at %d", i)
 			}
 		}
-		s.ws.dump(t, map[string]any{"quality": "good", "disconnected": false})
+		s.ws.dump(t, map[string]any{"quality": "good", "lossQuality": "good", "disconnected": false})
 	})
 
 	t.Run("browser source", func(t *testing.T) {
@@ -187,11 +187,13 @@ func TestStandaloneLossReflectedInStats(t *testing.T) {
 	pub.pause()
 
 	s.ws.requireWellFormed(t)
-	s.ws.dump(t, map[string]any{"quality": []string{"good", "poor", "good"}, "disconnected": false})
+	// SRT recovers the loss, so switching on unrecovered loss stays online.
+	s.ws.dump(t, map[string]any{"quality": []string{"good", "poor", "good"}, "lossQuality": "good", "disconnected": false})
 }
 
-// When the phone drops off entirely, statistics stop so the Browser Source
-// switches to the offline scene, and a new session is picked up without
+// When the phone drops off entirely, statistics report the stall until SRT
+// gives up, so the Browser Source switches to the offline scene after its
+// offline delay; then they stop, and a new session is picked up without
 // restarting go-irl.
 func TestStandaloneSenderReconnect(t *testing.T) {
 	requireE2E(t)
@@ -206,6 +208,9 @@ func TestStandaloneSenderReconnect(t *testing.T) {
 	s.sender.kill()
 	pub.close()
 	s.irl.waitLog(t, `SRT reader error`, 1, 10*time.Second)
+	if n := trailingStalled(s.ws.readers()); n < 3 {
+		t.Errorf("%d statistics messages reported the stall before SRT gave up, want at least 3", n)
+	}
 	mark := s.ws.mark()
 	time.Sleep(6 * time.Second)
 	if got := s.ws.readersSince(mark); len(got) > 0 {
@@ -226,5 +231,18 @@ func TestStandaloneSenderReconnect(t *testing.T) {
 	if resumed[0].Stats.Accumulated.PktRecv > pub2.sentCount()+1000 {
 		t.Errorf("statistics carried over from the previous session: PktRecv=%d", resumed[0].Stats.Accumulated.PktRecv)
 	}
-	s.ws.dump(t, map[string]any{"quality": "good", "disconnected": false})
+	s.ws.dump(t, map[string]any{"quality": []string{"good", "poor", "good"}, "lossQuality": []string{"good", "poor", "good"}, "disconnected": false})
+}
+
+// trailingStalled counts the last messages in a row that received no packet
+// since the message before them.
+func trailingStalled(readers []statsMessage) int {
+	n := 0
+	for i := len(readers) - 1; i > 0; i-- {
+		if readers[i].Stats.Accumulated.PktRecv != readers[i-1].Stats.Accumulated.PktRecv {
+			break
+		}
+		n++
+	}
+	return n
 }

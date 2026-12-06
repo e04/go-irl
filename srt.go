@@ -102,69 +102,62 @@ func (h *hub) run() {
 
 type statsMessage struct {
 	Timestamp time.Time       `json:"timestamp"`
-	Type      string          `json:"type"` // "writer" or "reader"
+	Type      string          `json:"type"` // always "reader"
 	Stats     *srt.Statistics `json:"stats"`
 	Links     []linkStats     `json:"links,omitempty"` // SRTLA links feeding the reader
+	Delivery  *deliveryCounts `json:"delivery,omitempty"`
 }
 
-type stats struct {
-	interval   time.Duration // reporting interval
-	lastReport time.Time     // last time a report was sent
-
-	reader io.ReadCloser
-	writer io.WriteCloser
-	hub    *hub
+// readerStats broadcasts the current SRT reader's statistics on a timer
+// rather than when packets arrive, so a stalled stream reaches the Browser
+// Source as seconds without received packets instead of as silence.
+type readerStats struct {
+	mu     sync.Mutex
+	reader *deliveryConn // nil while no SRT reader is connected
 }
 
-func (s *stats) reportIfDue() {
-	if time.Since(s.lastReport) < s.interval {
-		return
+func (s *readerStats) setReader(r *deliveryConn) {
+	s.mu.Lock()
+	s.reader = r
+	s.mu.Unlock()
+}
+
+// message returns nil while no reader is connected.
+func (s *readerStats) message(now time.Time) []byte {
+	s.mu.Lock()
+	reader := s.reader
+	s.mu.Unlock()
+	if reader == nil {
+		return nil
 	}
 
-	now := time.Now()
+	stats := &srt.Statistics{}
+	reader.Stats(stats)
+	payload, err := json.Marshal(statsMessage{
+		Timestamp: now,
+		Type:      "reader",
+		Stats:     stats,
+		Links:     srtlaLinks(),
+		Delivery:  reader.deliveryCounts(),
+	})
+	if err != nil {
+		log.Printf("Failed to encode SRT statistics: %v", err)
+		return nil
+	}
+	return payload
+}
 
-	// Writer statistics
-	if srtconn, ok := s.writer.(srt.Conn); ok {
-		stats := &srt.Statistics{}
-		srtconn.Stats(stats)
-
-		if s.hub != nil {
-			writerMsg := statsMessage{
-				Timestamp: now,
-				Type:      "writer",
-				Stats:     stats,
-			}
-			if jsonData, err := json.Marshal(writerMsg); err == nil {
-				select {
-				case s.hub.broadcast <- jsonData:
-				default:
-				}
+func (s *readerStats) run(hub *hub, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for now := range ticker.C {
+		if payload := s.message(now); payload != nil {
+			select {
+			case hub.broadcast <- payload:
+			default:
 			}
 		}
 	}
-
-	// Reader statistics
-	if srtconn, ok := s.reader.(srt.Conn); ok {
-		stats := &srt.Statistics{}
-		srtconn.Stats(stats)
-
-		if s.hub != nil {
-			readerMsg := statsMessage{
-				Timestamp: now,
-				Type:      "reader",
-				Stats:     stats,
-				Links:     srtlaLinks(),
-			}
-			if jsonData, err := json.Marshal(readerMsg); err == nil {
-				select {
-				case s.hub.broadcast <- jsonData:
-				default:
-				}
-			}
-		}
-	}
-
-	s.lastReport = now
 }
 
 func handleWebSocket(hub *hub, w http.ResponseWriter, r *http.Request) {
@@ -228,16 +221,13 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 		return fmt.Errorf("to: %w", err)
 	}
 
+	stats := &readerStats{}
+	if hub != nil && !useRemoteStats {
+		go stats.run(hub, time.Second)
+	}
+
 	go func() {
 		defer w.Close()
-
-		buffer := make([]byte, 2048)
-
-		s := &stats{
-			interval: time.Second,
-			writer:   w,
-			hub:      hub,
-		}
 
 		for {
 			r, err := openSrtStream(from)
@@ -247,18 +237,15 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 				continue
 			}
 			log.Println("SRT reader connected.")
-			if !useRemoteStats {
-				s.reader = r
-			}
+			conn := newDeliveryConn(r)
+			stats.setReader(conn)
 
 			for {
-				n, err := r.Read(buffer)
+				p, err := conn.ReadPacket()
 				if err != nil {
 					log.Printf("SRT reader error: %v. Attempting to reconnect...", err)
-					r.Close()
-					if !useRemoteStats {
-						s.reader = nil
-					}
+					stats.setReader(nil)
+					conn.Close()
 					break
 				}
 
@@ -266,9 +253,9 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 				// port (e.g. the player is not running yet) writes fail with
 				// "connection refused", so drop the packet and carry on.
 				// The state is shown in the TUI rather than logged.
-				_, err = w.Write(buffer[:n])
+				_, err = w.Write(p.Data())
+				p.Decommission()
 				out.record(time.Now(), err)
-				s.reportIfDue()
 			}
 		}
 	}()
@@ -327,7 +314,7 @@ func newSRTConfig() srt.Config {
 	return config
 }
 
-func openSrtStream(addr string) (io.ReadCloser, error) {
+func openSrtStream(addr string) (srt.Conn, error) {
 	u, err := url.Parse(addr)
 	if err != nil {
 		return nil, err

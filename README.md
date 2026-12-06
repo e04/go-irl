@@ -119,8 +119,14 @@ First, configure OBS to receive the stream and use the bridge for stats and scen
       - `wsport=8888`: Tells the bridge to connect to the WebSocket on port **8888**.
       - `onlineSceneName=ONLINE`: The name of your "good connection" scene.
       - `offlineSceneName=OFFLINE`: The name of your "bad connection" scene.
-      - `retransOfflinePercent=20`: Switch offline after three consecutive samples at or above this percentage of received packets being retransmissions.
-      - `retransOnlinePercent=5`: After switching offline due to retransmissions, switch back after three consecutive samples below this percentage. After a statistics timeout, the app returns online once it has three fresh samples unless all three meet the offline threshold. The thresholds must satisfy `0 < online < offline <= 100`. Invalid settings use both defaults.
+      - `switchMetric=loss`: What decides the automatic scene switch. Statistics arrive once per second, and each one is a sample.
+        - `loss` (default) uses the share of packets SRT could not recover before their play time, which are the packets missing from the video. These packets are counted at their play time, so the scene switches only after the video has been broken for the offline delay. In server/client mode, the server must run a go-irl version that reports this. With an older server, the app logs a warning and switches on the retransmission rate instead, using `retransOfflinePercent` and `retransOnlinePercent`, and the overlay shows that rate.
+        - `retrans` uses the share of received packets that were retransmissions, which was the default before go-irl reported unrecovered loss. SRT recovers most of these packets, so a bonded Wi-Fi or cellular link can show 30% or more while the video still plays smoothly, and the app may switch offline, or fail to switch back online, while the video is fine. Set `switchMetric=retrans` to keep the earlier behavior.
+      - `lossOfflinePercent=10` and `lossOnlinePercent=2`: Thresholds for `switchMetric=loss`. The app switches offline when every sample in the offline delay is at or above `lossOfflinePercent`, and back online when every sample in the online delay is below `lossOnlinePercent`. They must satisfy `0 < online < offline <= 100`.
+      - `retransOfflinePercent=20` and `retransOnlinePercent=5`: Thresholds for `switchMetric=retrans`, and for `switchMetric=loss` with an older server, with the same rules and limits as the loss thresholds.
+      - `offlineDelaySeconds=3` and `onlineDelaySeconds=3`: How many seconds of samples must meet the threshold before switching offline, and before switching back online. Whole seconds from 1 to 60.
+      - If a setting is invalid, the app uses its default and logs a warning that names it in the OBS log (**Help** > **Log Files**). If a threshold is invalid, both thresholds of that metric fall back to their defaults.
+      - A sample in which no packet arrived counts as 100% in either mode, so a stalled stream switches offline after the offline delay. When statistics stop for 5 seconds, because SRT gave up on the connection or go-irl is unreachable, the app switches offline. Once statistics return, it switches back online after one offline delay of fresh samples, unless all of them meet the offline threshold.
       - `type=simple`: The display type for stats. Can be `simple`, `graph`, or `none`.
 
         | type   |                                                                                                                                                        |
@@ -133,7 +139,7 @@ First, configure OBS to receive the stream and use the bridge for stats and scen
 
         - Bitrate (Mbps)
         - RTT (ms)
-        - Packet Loss (%)
+        - The rate that decides the scene switch (%): the unrecovered loss by default, or the retransmission rate with `switchMetric=retrans`. A sample with no received packets shows 100%. The dot turns yellow at the online threshold and red at the offline threshold.
 
     - Set the Width and Height as desired.
     - **IMPORTANT:** For automatic scene switching to work, scroll down in the properties window and set **Page permissions** to **Advanced access to OBS**.

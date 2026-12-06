@@ -12,12 +12,12 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("simple", () => {
-  test("shows the latest stats and a status dot for the loss rate", async ({
+  test("shows the latest stats and a status dot for the retransmission rate", async ({
     page,
     server,
     consoleErrors,
   }) => {
-    await page.goto("/?type=simple");
+    await page.goto("/?type=simple&switchMetric=retrans");
     await server.connected();
 
     const indicator = page.locator("#root > div > div").first();
@@ -83,7 +83,7 @@ test.describe("scene switching", () => {
     page,
     server,
   }) => {
-    await page.goto("/");
+    await page.goto("/?switchMetric=retrans");
     await server.connected();
 
     const stats = new StatsStream();
@@ -102,6 +102,33 @@ test.describe("scene switching", () => {
 
     for (let i = 0; i < 3; i++) {
       server.send(stats.next({ retransRate: 1 }));
+    }
+    await expect.poll(() => scenes(page)).toEqual(["ONLINE", "OFFLINE", "ONLINE"]);
+  });
+
+  test("by default stays online through recovered retransmission and goes offline when the stream stalls", async ({
+    page,
+    server,
+  }) => {
+    await page.goto("/");
+    await server.connected();
+
+    const stats = new StatsStream();
+    for (let i = 0; i < 4; i++) {
+      server.send(stats.next());
+    }
+    for (let i = 0; i < 5; i++) {
+      server.send(stats.next({ retransRate: 40, lossRate: 1 }));
+    }
+    await expect.poll(() => scenes(page)).toEqual(["ONLINE"]);
+
+    for (let i = 0; i < 3; i++) {
+      server.send(stats.next({ stalled: true }));
+    }
+    await expect.poll(() => scenes(page)).toEqual(["ONLINE", "OFFLINE"]);
+
+    for (let i = 0; i < 3; i++) {
+      server.send(stats.next());
     }
     await expect.poll(() => scenes(page)).toEqual(["ONLINE", "OFFLINE", "ONLINE"]);
   });
@@ -179,7 +206,7 @@ test.describe("other display types", () => {
     server,
     consoleErrors,
   }) => {
-    await page.goto("/?type=graph");
+    await page.goto("/?type=graph&switchMetric=retrans");
     await server.connected();
 
     const canvas = page.locator("canvas");

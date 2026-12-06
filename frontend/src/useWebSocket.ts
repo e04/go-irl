@@ -3,9 +3,12 @@ import { WebSocketMessageSchema } from "./types";
 import { type StatsMessage, type StatsSample, toSample } from "./stats";
 import {
   type ConnectionQuality,
-  RETRANS_RATE_HISTORY_SIZE,
+  type SwitchPolicy,
+  defaultSwitchPolicy,
+  historySize,
   nextConnectionQuality,
-  type RetransmissionThresholds,
+  policyFor,
+  switchMetricValue,
 } from "./connectionQuality";
 
 // Stats arrive about once per second; keep a bit more than the graph window.
@@ -17,14 +20,14 @@ const TICK_INTERVAL = 500;
 
 export function useWebSocket({
   url,
-  retransmissionThresholds,
+  switchPolicy = defaultSwitchPolicy,
   onConnected,
   onDisconnected,
   onPoorConnection,
   onGoodConnection,
 }: {
   url: string;
-  retransmissionThresholds?: RetransmissionThresholds;
+  switchPolicy?: SwitchPolicy;
   onConnected?: () => void;
   onDisconnected?: () => void;
   onPoorConnection?: () => void;
@@ -38,7 +41,13 @@ export function useWebSocket({
   // Rates are derived from the accumulated counters of consecutive messages.
   const previousMessage = useRef<StatsMessage | null>(null);
 
-  const retransRateHistory = useRef<number[]>([]);
+  // The policy deciding the scene: switchPolicy, or its fallback while the
+  // server does not report what switchPolicy needs. Rendered so the overlay
+  // shows the value the switch reacts to.
+  const [activePolicy, setActivePolicy] = useState(switchPolicy);
+  const activePolicyRef = useRef(switchPolicy);
+  // Recent values of the active policy's metric, oldest first.
+  const metricHistory = useRef<number[]>([]);
   // "unknown" until enough samples arrive after (re)connecting. Scene
   // switching to online only happens via a transition to "good", so a
   // reconnect with a still-lossy link does not flip back to the online scene.
@@ -53,16 +62,32 @@ export function useWebSocket({
     socket.current.addEventListener("close", handleClose);
   };
 
-  const updateConnectionQuality = (retransRate: number) => {
-    retransRateHistory.current.push(retransRate);
-    if (retransRateHistory.current.length > RETRANS_RATE_HISTORY_SIZE) {
-      retransRateHistory.current.shift();
+  const activatePolicy = (policy: SwitchPolicy) => {
+    if (policy === activePolicyRef.current) {
+      return;
+    }
+    if (policy === switchPolicy.fallback) {
+      console.warn(
+        "go-irl does not report unrecovered loss, so the scene switches on the retransmission rate instead. Update go-irl on the server to switch on loss."
+      );
+    }
+    // Values of different metrics must not decide together.
+    metricHistory.current = [];
+    activePolicyRef.current = policy;
+    setActivePolicy(policy);
+  };
+
+  const updateConnectionQuality = (value: number) => {
+    const policy = activePolicyRef.current;
+    metricHistory.current.push(value);
+    if (metricHistory.current.length > historySize(policy)) {
+      metricHistory.current.shift();
     }
 
     const next = nextConnectionQuality(
       connectionQualityRef.current,
-      retransRateHistory.current,
-      retransmissionThresholds
+      metricHistory.current,
+      policy
     );
     if (next === connectionQualityRef.current) {
       return;
@@ -96,8 +121,10 @@ export function useWebSocket({
     const now = Date.now();
     const sample = toSample(parsed.data, previousMessage.current, now);
     previousMessage.current = parsed.data;
-    if (sample.retransRate !== null) {
-      updateConnectionQuality(sample.retransRate);
+    activatePolicy(policyFor(switchPolicy, parsed.data));
+    const value = switchMetricValue(activePolicyRef.current, sample);
+    if (value !== null) {
+      updateConnectionQuality(value);
     }
 
     lastReceivedTime.current = now;
@@ -144,7 +171,7 @@ export function useWebSocket({
         currentDisconnectedState === true
       ) {
         // Stale samples must not decide the scene after reconnecting.
-        retransRateHistory.current = [];
+        metricHistory.current = [];
         previousMessage.current = null;
         connectionQualityRef.current = "unknown";
         onDisconnected?.();
@@ -165,5 +192,5 @@ export function useWebSocket({
     onGoodConnection,
   ]);
 
-  return { samples, isDisconnected };
+  return { samples, isDisconnected, activePolicy };
 }

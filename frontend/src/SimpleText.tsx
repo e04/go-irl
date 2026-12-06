@@ -1,11 +1,18 @@
+import type { SwitchPolicy } from "./connectionQuality";
 import type { StatsSample } from "./stats";
+import { displayedRate, statusColor } from "./statusDisplay";
 
 interface SimpleTextProps {
   data: StatsSample[];
   isDisconnected: boolean;
+  switchPolicy: SwitchPolicy;
 }
 
-export function SimpleText({ data, isDisconnected }: SimpleTextProps) {
+export function SimpleText({
+  data,
+  isDisconnected,
+  switchPolicy,
+}: SimpleTextProps) {
   const lastItem = data[data.length - 1];
 
   return (
@@ -23,13 +30,7 @@ export function SimpleText({ data, isDisconnected }: SimpleTextProps) {
     >
       <div
         style={{
-          backgroundColor: isDisconnected
-            ? "#CFD8DC"
-            : (lastItem?.retransRate ?? 0) > 20
-            ? "#E57373"
-            : (lastItem?.retransRate ?? 0) > 5
-            ? "#FFC107"
-            : "#8BC34A",
+          backgroundColor: statusColor(switchPolicy, lastItem, isDisconnected),
           borderRadius: 12,
           width: 12,
           height: 12,
@@ -80,7 +81,7 @@ export function SimpleText({ data, isDisconnected }: SimpleTextProps) {
               color: "#FFB74D",
             }}
           >
-            {lastItem.retransRate?.toFixed(1) ?? "-"}%
+            {displayedRate(switchPolicy, lastItem)?.toFixed(1) ?? "-"}%
           </div>
         </div>
       )}

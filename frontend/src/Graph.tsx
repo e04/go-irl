@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts";
+import { type SwitchPolicy, metricLabels } from "./connectionQuality";
 import type { StatsSample } from "./stats";
+import { displayedRate, statusColor } from "./statusDisplay";
 
 const DURATION = 1000 * 60;
 // Stats arrive about once per second, each covering the time since the last.
@@ -83,7 +85,7 @@ const baseOption: echarts.EChartsOption = {
     },
     {
       type: "value",
-      name: "Retrans",
+      name: "Rate",
       position: "left",
       min: 0,
       max: 100,
@@ -147,9 +149,11 @@ function bitrateSeries(data: StatsSample[]): echarts.BarSeriesOption[] {
 export const Graph = ({
   data,
   isDisconnected,
+  switchPolicy,
 }: {
   data: StatsSample[];
   isDisconnected: boolean;
+  switchPolicy: SwitchPolicy;
 }) => {
   const chartRef = useRef<HTMLDivElement>(null);
   const chartInstance = useRef<echarts.ECharts | null>(null);
@@ -207,8 +211,8 @@ export const Graph = ({
             data: data.map((d) => [sampleX(d), d.rtt < 20 ? 20 : d.rtt]),
           },
           {
-            id: "retrans",
-            name: "Retrans(%)",
+            id: "rate",
+            name: `${metricLabels[switchPolicy.metric]}(%)`,
             type: "scatter",
             symbolSize: 5,
             yAxisIndex: 2,
@@ -217,14 +221,14 @@ export const Graph = ({
             },
             data: data.map((d) => [
               sampleX(d),
-              d.retransRate ? d.retransRate : -Infinity,
+              displayedRate(switchPolicy, d) || -Infinity,
             ]),
           },
         ],
       },
       { replaceMerge: ["series"] }
     );
-  }, [data, lastReceivedAtMs]);
+  }, [data, lastReceivedAtMs, switchPolicy]);
 
   return (
     <div
@@ -248,13 +252,7 @@ export const Graph = ({
           position: "absolute",
           bottom: 8,
           left: 16,
-          backgroundColor: isDisconnected
-            ? "#CFD8DC"
-            : (lastItem?.retransRate ?? 0) > 20
-            ? "#E57373"
-            : (lastItem?.retransRate ?? 0) > 5
-            ? "#FFC107"
-            : "#8BC34A",
+          backgroundColor: statusColor(switchPolicy, lastItem, isDisconnected),
           borderRadius: 12,
           width: 12,
           height: 12,
@@ -307,7 +305,7 @@ export const Graph = ({
               color: "#FFB74D",
             }}
           >
-            {lastItem.retransRate?.toFixed(1) ?? "-"}%
+            {displayedRate(switchPolicy, lastItem)?.toFixed(1) ?? "-"}%
           </div>
         </div>
       )}

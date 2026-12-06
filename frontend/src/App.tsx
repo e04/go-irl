@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { Graph } from "./Graph";
 import { SimpleText } from "./SimpleText";
-import { readRetransmissionThresholds } from "./connectionQuality";
+import { readSwitchPolicy } from "./connectionQuality";
 import { useWebSocket } from "./useWebSocket";
 
 function App() {
@@ -13,9 +14,15 @@ function App() {
   const onlineSceneName = urlParams.get("onlineSceneName") || "ONLINE";
   const offlineSceneName = urlParams.get("offlineSceneName") || "OFFLINE";
 
-  const { samples: data, isDisconnected } = useWebSocket({
+  const [switchPolicy] = useState(() => {
+    const { policy, warnings } = readSwitchPolicy(urlParams);
+    warnings.forEach((warning) => console.warn(warning));
+    return policy;
+  });
+
+  const { samples: data, isDisconnected, activePolicy } = useWebSocket({
     url: ENDPOINT,
-    retransmissionThresholds: readRetransmissionThresholds(urlParams),
+    switchPolicy,
     onConnected: () => {
       // The online scene is restored by onGoodConnection once enough stats
       // confirm the link is healthy, not merely on reconnect.
@@ -42,6 +49,7 @@ function App() {
           <SimpleText
             data={data}
             isDisconnected={isDisconnected}
+            switchPolicy={activePolicy}
           />
         );
       case "graph":
@@ -49,6 +57,7 @@ function App() {
           <Graph
             data={data}
             isDisconnected={isDisconnected}
+            switchPolicy={activePolicy}
           />
         );
       case "none":

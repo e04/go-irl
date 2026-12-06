@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkShares, retransRate, toSample } from "./stats";
+import { linkShares, lossRate, retransRate, stalled, toSample } from "./stats";
 import { makeStatsMessage, StatsStream } from "./test/helpers";
 
 describe("retransRate", () => {
@@ -22,6 +22,61 @@ describe("retransRate", () => {
     const idle = structuredClone(before);
     idle.stats.MsTimeStamp += 1000;
     expect(retransRate(idle.stats, before.stats)).toBeNull();
+  });
+});
+
+describe("lossRate", () => {
+  it("is the share of due packets SRT could not recover", () => {
+    const stream = new StatsStream();
+    const first = stream.next({ lossRate: 50 });
+    const second = stream.next({ lossRate: 12, retransRate: 40 });
+
+    expect(lossRate(first, null)).toBeNull();
+    expect(lossRate(second, first)).toBe(12);
+  });
+
+  it("is unknown when nothing was due", () => {
+    const stream = new StatsStream();
+    const first = stream.next();
+    const idle = stream.next({ stalled: true });
+
+    expect(lossRate(idle, first)).toBeNull();
+  });
+
+  it("is unknown without delivery counters or across a new connection", () => {
+    const old = new StatsStream();
+    old.next();
+    const before = old.next();
+
+    const legacy = structuredClone(before);
+    legacy.stats.MsTimeStamp += 1000;
+    delete legacy.delivery;
+    expect(lossRate(legacy, before)).toBeNull();
+
+    const restarted = new StatsStream().next();
+    expect(lossRate(restarted, before)).toBeNull();
+  });
+});
+
+describe("stalled", () => {
+  it("is set when no packet arrived since the previous message", () => {
+    const stream = new StatsStream();
+    const first = stream.next();
+    const idle = stream.next({ stalled: true });
+    const flowing = stream.next();
+
+    expect(stalled(idle.stats, first.stats)).toBe(true);
+    expect(stalled(flowing.stats, idle.stats)).toBe(false);
+  });
+
+  it("is not set for the first message or across a new connection", () => {
+    const old = new StatsStream();
+    old.next();
+    const before = old.next();
+    const restarted = new StatsStream().next({ stalled: true });
+
+    expect(stalled(before.stats, null)).toBe(false);
+    expect(stalled(restarted.stats, before.stats)).toBe(false);
   });
 });
 
@@ -67,6 +122,7 @@ describe("toSample", () => {
       bitrate: 4,
       rtt: 55,
       retransRate: 10,
+      lossRate: 2,
       linkBytes: { 3: 1 },
     });
 
@@ -75,6 +131,8 @@ describe("toSample", () => {
       bitrate: 4,
       rtt: 55,
       retransRate: 10,
+      lossRate: 2,
+      stalled: false,
       links: [{ id: 3, share: 1 }],
     });
   });

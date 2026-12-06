@@ -26,7 +26,7 @@ type srtRelay struct {
 	mu              sync.Mutex
 	channel         srt.PubSub
 	publisherActive bool
-	publisher       srt.Conn
+	publisher       *deliveryConn
 	publisherGen    uint64
 	subscribers     int
 	statsClients    int
@@ -96,7 +96,8 @@ func (r *srtRelay) authorize(req srt.ConnRequest) bool {
 	return req.SetPassphrase(r.passphrase) == nil
 }
 
-func (r *srtRelay) handlePublish(conn srt.Conn) {
+func (r *srtRelay) handlePublish(srtConn srt.Conn) {
+	conn := newDeliveryConn(srtConn)
 	r.mu.Lock()
 	if r.publisherActive {
 		r.mu.Unlock()
@@ -189,6 +190,7 @@ func (r *srtRelay) handleStatsSubscribe(conn srt.Conn) {
 				Type:      "reader",
 				Stats:     statistics,
 				Links:     srtlaLinks(),
+				Delivery:  publisher.deliveryCounts(),
 			}
 			var err error
 			payload, err = json.Marshal(message)

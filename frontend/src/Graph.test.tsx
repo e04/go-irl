@@ -1,5 +1,6 @@
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readSwitchPolicy } from "./connectionQuality";
 import { Graph } from "./Graph";
 
 const chart = {
@@ -14,12 +15,24 @@ vi.mock("echarts", () => ({
 
 const echarts = await import("echarts");
 
+const retrans = readSwitchPolicy(
+  new URLSearchParams("switchMetric=retrans")
+).policy;
+
 function item(
   receivedAtMs: number,
   retransRate: number | null = 0,
   links: { id: number; share: number }[] = []
 ) {
-  return { receivedAtMs, bitrate: 5, rtt: 10, retransRate, links };
+  return {
+    receivedAtMs,
+    bitrate: 5,
+    rtt: 10,
+    retransRate,
+    lossRate: 0,
+    stalled: false,
+    links,
+  };
 }
 
 function lastAxis() {
@@ -47,13 +60,24 @@ describe("Graph", () => {
 
   it("creates the chart once and only updates it afterwards", () => {
     const { rerender } = render(
-      <Graph data={[item(1500)]} isDisconnected={false} />
+      <Graph
+        data={[item(1500)]}
+        isDisconnected={false}
+        switchPolicy={retrans}
+      />
     );
-    rerender(<Graph data={[item(1500), item(2500)]} isDisconnected={false} />);
+    rerender(
+      <Graph
+        data={[item(1500), item(2500)]}
+        isDisconnected={false}
+        switchPolicy={retrans}
+      />
+    );
     rerender(
       <Graph
         data={[item(1500, null), item(2500), item(3500, 10)]}
         isDisconnected={false}
+        switchPolicy={retrans}
       />
     );
 
@@ -71,7 +95,7 @@ describe("Graph", () => {
     // RTT is clamped to the bottom of the log axis.
     expect(series.rtt[0]).toEqual([1000, 20]);
     // Missing and zero rates are hidden.
-    expect(series.retrans).toEqual([
+    expect(series.rate).toEqual([
       [1000, -Infinity],
       [2000, -Infinity],
       [3000, 10],
@@ -90,6 +114,7 @@ describe("Graph", () => {
           item(3500, 0, [{ id: 2, share: 1 }]),
         ]}
         isDisconnected={false}
+        switchPolicy={retrans}
       />
     );
 
@@ -114,13 +139,21 @@ describe("Graph", () => {
 
   it("drops the series of links that left the window", () => {
     const { rerender } = render(
-      <Graph data={[item(1500, 0, [{ id: 1, share: 1 }])]} isDisconnected={false} />
+      <Graph
+        data={[item(1500, 0, [{ id: 1, share: 1 }])]}
+        isDisconnected={false}
+        switchPolicy={retrans}
+      />
     );
     rerender(
-      <Graph data={[item(2500, 0, [{ id: 2, share: 1 }])]} isDisconnected={false} />
+      <Graph
+        data={[item(2500, 0, [{ id: 2, share: 1 }])]}
+        isDisconnected={false}
+        switchPolicy={retrans}
+      />
     );
 
-    expect(Object.keys(lastSeries())).toEqual(["link-2", "rtt", "retrans"]);
+    expect(Object.keys(lastSeries())).toEqual(["link-2", "rtt", "rate"]);
   });
 
   it("ends the time axis at the latest sample while stats arrive", () => {
@@ -128,7 +161,11 @@ describe("Graph", () => {
     try {
       const receivedAt = Date.now();
       const { unmount } = render(
-        <Graph data={[item(receivedAt)]} isDisconnected={false} />
+        <Graph
+          data={[item(receivedAt)]}
+          isDisconnected={false}
+          switchPolicy={retrans}
+        />
       );
       expect(lastAxis()).toEqual({
         min: receivedAt - 60_000,
@@ -149,7 +186,11 @@ describe("Graph", () => {
     try {
       const receivedAt = Date.now();
       const { unmount } = render(
-        <Graph data={[item(receivedAt)]} isDisconnected={false} />
+        <Graph
+          data={[item(receivedAt)]}
+          isDisconnected={false}
+          switchPolicy={retrans}
+        />
       );
       vi.advanceTimersByTime(10_000);
 
@@ -164,12 +205,24 @@ describe("Graph", () => {
   });
 
   it("follows the clock before any stats arrive", () => {
-    render(<Graph data={[]} isDisconnected={true} />);
+    render(
+      <Graph
+        data={[]}
+        isDisconnected={true}
+        switchPolicy={retrans}
+      />
+    );
     expect(lastAxis().max).toBeCloseTo(Date.now(), -2);
   });
 
   it("resizes the chart with the window and disposes it on unmount", () => {
-    const { unmount } = render(<Graph data={[]} isDisconnected={false} />);
+    const { unmount } = render(
+      <Graph
+        data={[]}
+        isDisconnected={false}
+        switchPolicy={retrans}
+      />
+    );
 
     window.dispatchEvent(new Event("resize"));
     expect(chart.resize).toHaveBeenCalledTimes(1);
@@ -182,9 +235,37 @@ describe("Graph", () => {
 
   it("shows the latest values while connected", () => {
     const { container } = render(
-      <Graph data={[item(1500), item(2500, 25)]} isDisconnected={false} />
+      <Graph
+        data={[item(1500), item(2500, 25)]}
+        isDisconnected={false}
+        switchPolicy={retrans}
+      />
     );
     expect(container.textContent).toContain("5.0Mbps");
     expect(container.textContent).toContain("25.0%");
+  });
+
+  it("plots and shows the loss rate in loss mode", () => {
+    const loss = readSwitchPolicy(new URLSearchParams()).policy;
+    const { container } = render(
+      <Graph
+        data={[
+          { ...item(1500, 40), lossRate: 0 },
+          { ...item(2500, 40), lossRate: 7 },
+        ]}
+        isDisconnected={false}
+        switchPolicy={loss}
+      />
+    );
+
+    expect(lastSeries().rate).toEqual([
+      [1000, -Infinity],
+      [2000, 7],
+    ]);
+    const calls = chart.setOption.mock.calls;
+    const series = calls[calls.length - 1][0].series;
+    expect(series[series.length - 1].name).toBe("Loss(%)");
+    expect(container.textContent).toContain("7.0%");
+    expect(container.textContent).not.toContain("40.0%");
   });
 });
