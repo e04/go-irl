@@ -5,6 +5,7 @@ import {
   type ConnectionQuality,
   RETRANS_RATE_HISTORY_SIZE,
   nextConnectionQuality,
+  type RetransmissionThresholds,
 } from "./connectionQuality";
 
 // Stats arrive about once per second; keep a bit more than the graph window.
@@ -16,12 +17,14 @@ const TICK_INTERVAL = 500;
 
 export function useWebSocket({
   url,
+  retransmissionThresholds,
   onConnected,
   onDisconnected,
   onPoorConnection,
   onGoodConnection,
 }: {
   url: string;
+  retransmissionThresholds?: RetransmissionThresholds;
   onConnected?: () => void;
   onDisconnected?: () => void;
   onPoorConnection?: () => void;
@@ -58,7 +61,8 @@ export function useWebSocket({
 
     const next = nextConnectionQuality(
       connectionQualityRef.current,
-      retransRateHistory.current
+      retransRateHistory.current,
+      retransmissionThresholds
     );
     if (next === connectionQualityRef.current) {
       return;

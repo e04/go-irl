@@ -84,6 +84,38 @@ describe("App", () => {
     expect(container.textContent).toContain("12.0%");
   });
 
+  it("uses the configured retransmission thresholds for both scene transitions", () => {
+    const { setCurrentScene } = renderApp(
+      "?retransOfflinePercent=45&retransOnlinePercent=10"
+    );
+
+    sendStats(0, 4);
+    expect(setCurrentScene).toHaveBeenLastCalledWith("ONLINE");
+    sendStats(35, 4);
+    expect(setCurrentScene).not.toHaveBeenCalledWith("OFFLINE");
+
+    sendStats(45, 3);
+    expect(setCurrentScene).toHaveBeenLastCalledWith("OFFLINE");
+    sendStats(10, 3);
+    expect(setCurrentScene).toHaveBeenLastCalledWith("OFFLINE");
+    sendStats(8, 3);
+    expect(setCurrentScene).toHaveBeenLastCalledWith("ONLINE");
+  });
+
+  it.each([
+    "?retransOfflinePercent=30&retransOnlinePercent=30",
+    "?retransOfflinePercent=&retransOnlinePercent=oops",
+  ])("falls back to the default thresholds for %s", (query) => {
+    const { setCurrentScene } = renderApp(query);
+    sendStats(0, 4);
+    sendStats(20, 3);
+    expect(setCurrentScene).toHaveBeenLastCalledWith("OFFLINE");
+    sendStats(5, 3);
+    expect(setCurrentScene).toHaveBeenLastCalledWith("OFFLINE");
+    sendStats(4, 3);
+    expect(setCurrentScene).toHaveBeenLastCalledWith("ONLINE");
+  });
+
   it("renders the graph view when requested", () => {
     const { getByTestId } = renderApp("?type=graph");
     expect(getByTestId("graph")).toBeTruthy();
