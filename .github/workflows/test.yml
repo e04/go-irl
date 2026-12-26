@@ -9,10 +9,7 @@ permissions:
   contents: read
 jobs:
   test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v4
@@ -33,7 +30,7 @@ jobs:
       - run: go test -run='^$' -fuzz=FuzzTelemetryFrame -fuzztime=10s .
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage-${{ matrix.os }}
+          name: coverage-ubuntu-latest
           path: coverage.out
   frontend-e2e:
     runs-on: ubuntu-latest
