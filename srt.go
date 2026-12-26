@@ -226,6 +226,22 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 		go stats.run(hub, time.Second)
 	}
 
+	shaper := newTSShaper()
+
+	// Periodically emit silent ADTS AAC frames when real audio stalls during an
+	// active session so OBS Media Source's audio clock does not starve.
+	// TickAndWrite and ProcessAndWrite share the shaper's mutex so UDP packets
+	// are always sent in exact CC and PTS order.
+	go func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for now := range ticker.C {
+			if wrote, err := shaper.TickAndWrite(w, now); wrote {
+				out.record(now, err)
+			}
+		}
+	}()
+
 	go func() {
 		defer w.Close()
 
@@ -239,23 +255,30 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 			log.Println("SRT reader connected.")
 			conn := newDeliveryConn(r)
 			stats.setReader(conn)
+			shaper.StartSession()
 
 			for {
-				p, err := conn.ReadPacket()
+				p, gap, err := conn.ReadPacketWithGap()
 				if err != nil {
 					log.Printf("SRT reader error: %v. Attempting to reconnect...", err)
+					shaper.EndSession()
 					stats.setReader(nil)
 					conn.Close()
 					break
 				}
 
+				now := time.Now()
+				// ProcessAndWrite completes the UDP write before p.Decommission()
+				// returns the buffer to gosrt's pool, keeping non-MPEG-TS
+				// passthrough safe from buffer reuse.
 				// UDP output is best effort: while nothing listens on the
 				// port (e.g. the player is not running yet) writes fail with
 				// "connection refused", so drop the packet and carry on.
 				// The state is shown in the TUI rather than logged.
-				_, err = w.Write(p.Data())
+				if wrote, err := shaper.ProcessAndWrite(w, p.Data(), gap, now); wrote {
+					out.record(now, err)
+				}
 				p.Decommission()
-				out.record(time.Now(), err)
 			}
 		}
 	}()
@@ -373,4 +396,28 @@ func openUDPWriter(addr string) (io.WriteCloser, error) {
 	}
 
 	return conn, nil
+}
+
+// maxUDPMPEGTSChunk is the standard 7-packet MPEG-TS over UDP payload size
+// (1316 bytes), which stays safely under the 1500-byte Ethernet MTU.
+const maxUDPMPEGTSChunk = 7 * tsPacketSize
+
+// writeUDPChunks writes data to the UDP downstream, splitting large MPEG-TS
+// payloads into standard 7-packet (1316-byte) datagrams.
+func writeUDPChunks(w io.Writer, data []byte) error {
+	if len(data) <= maxUDPMPEGTSChunk || !isMPEGTS(data) {
+		_, err := w.Write(data)
+		return err
+	}
+	var lastErr error
+	for off := 0; off < len(data); off += maxUDPMPEGTSChunk {
+		end := off + maxUDPMPEGTSChunk
+		if end > len(data) {
+			end = len(data)
+		}
+		if _, err := w.Write(data[off:end]); err != nil {
+			lastErr = err
+		}
+	}
+	return lastErr
 }
