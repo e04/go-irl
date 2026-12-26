@@ -86,7 +86,7 @@ type dashboardModel struct {
 	linkHist map[string][]float64
 	linkSeen map[string]time.Time
 	relay    *relaySnapshot
-	output   udpOutputSnapshot
+	output   downstreamSnapshot
 
 	events []dashEvent
 	watch  watchState
@@ -307,6 +307,9 @@ func (d dashboardModel) outputError() string {
 func (d dashboardModel) outputStatus() string {
 	switch d.outputState() {
 	case outputFailing:
+		if d.outputError() == "no listener" && d.output.SRT.Subscribers > 0 {
+			return dimStyle.Render("no listener")
+		}
 		return badStyle.Render("✗ "+d.outputError()) + dimStyle.Render("  (dropping packets)")
 	case outputSending:
 		return goodStyle.Render("● sending")
@@ -397,7 +400,9 @@ func (d dashboardModel) detectEvents() dashboardModel {
 	if st := d.outputState(); st != w.output {
 		switch st {
 		case outputFailing:
-			d = d.addEvent(badStyle, "✗", "UDP downstream: "+d.outputError())
+			if d.outputError() != "no listener" || d.cfg.SRTOutPort == 0 || d.output.SRT.Unavailable {
+				d = d.addEvent(badStyle, "✗", "UDP downstream: "+d.outputError())
+			}
 		case outputSending:
 			d = d.addEvent(goodStyle, "✓", "UDP downstream sending")
 		}
@@ -588,18 +593,19 @@ func (d dashboardModel) endpointsContent(width int) string {
 			kv(width, "SRTLA input (phone)", fmt.Sprintf("UDP :%d", c.SRTLAPort)),
 			kv(width, "SRT for client", fmt.Sprintf("UDP :%d", c.SRTPort)),
 		)
-	case "client":
-		rows = append(rows,
-			kv(width, "VPS", fmt.Sprintf("%s:%d", c.SRTHost, c.SRTPort)),
-			kv(width, "UDP downstream", c.udpOutputURL()+dimStyle.Render("  (mpegts)")),
-			kv(width, "Browser Source", c.browserSourceURL()),
-		)
 	default:
-		rows = append(rows,
-			kv(width, "SRTLA input (phone)", fmt.Sprintf("UDP :%d", c.SRTLAPort)),
-			kv(width, "UDP downstream", c.udpOutputURL()+dimStyle.Render("  (mpegts)")),
-			kv(width, "Browser Source", c.browserSourceURL()),
-		)
+		if c.normalizedMode() == "client" {
+			rows = append(rows, kv(width, "VPS", fmt.Sprintf("%s:%d", c.SRTHost, c.SRTPort)))
+		} else {
+			rows = append(rows, kv(width, "SRTLA input (phone)", fmt.Sprintf("UDP :%d", c.SRTLAPort)))
+		}
+		if url := c.udpOutputURL(); url != "" {
+			rows = append(rows, kv(width, "UDP downstream", url+dimStyle.Render("  (mpegts)")))
+		}
+		if url := c.srtOutputURL(); url != "" && !d.output.SRT.Unavailable {
+			rows = append(rows, kv(width, "SRT downstream", url+dimStyle.Render("  (IRL Source)")))
+		}
+		rows = append(rows, kv(width, "Browser Source", c.browserSourceURL()))
 	}
 	rows = append(rows, kv(width, "Command", dimStyle.Render(c.commandLine())))
 	return strings.Join(rows, "\n")
@@ -730,7 +736,19 @@ func (d dashboardModel) streamContent(width int, withBitrate bool) string {
 
 	switch mode := d.cfg.normalizedMode(); {
 	case mode != "server":
-		rows = append(rows, row("UDP out", d.outputStatus()))
+		if d.cfg.UDPPort > 0 {
+			rows = append(rows, row("UDP out", d.outputStatus()))
+		}
+		if d.cfg.SRTOutPort > 0 {
+			s := d.output.SRT
+			status := fmt.Sprintf("%d subscribers · %d drops", s.Subscribers, s.Dropped)
+			if s.Unavailable {
+				status = badStyle.Render("unavailable")
+			} else if !s.Active {
+				status = dimStyle.Render(fmt.Sprintf("waiting · %d drops", s.Dropped))
+			}
+			rows = append(rows, row("SRT out", status))
+		}
 	case d.relay != nil:
 		rows = append(rows, row("Clients", fmt.Sprintf("%d stream · %d stats", d.relay.Subscribers, d.relay.StatsClients)))
 	}

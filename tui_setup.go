@@ -73,7 +73,8 @@ func newSetupModel(cfg config) setupModel {
 			{flag: "srt-host", label: "VPS host", kind: fieldText, modes: []string{"client"}, input: newInput(cfg.SRTHost, 253)},
 			{flag: "srt-port", label: "SRT port", kind: fieldPort, modes: []string{"server", "client"}, input: port(cfg.SRTPort)},
 			{flag: "srtla-port", label: "SRTLA port", kind: fieldPort, modes: []string{"server", "standalone"}, input: port(cfg.SRTLAPort)},
-			{flag: "udp-port", label: "UDP downstream port", kind: fieldPort, modes: []string{"client", "standalone"}, input: port(cfg.UDPPort)},
+			{flag: "udp-port", label: "UDP downstream (0 off)", kind: fieldPort, modes: []string{"client", "standalone"}, input: port(cfg.UDPPort)},
+			{flag: "srt-out-port", label: "SRT downstream (0 off)", kind: fieldPort, modes: []string{"client", "standalone"}, input: port(cfg.SRTOutPort)},
 			{flag: "bs-port", label: "Browser Source port", kind: fieldPort, modes: []string{"client", "standalone"}, input: port(cfg.BSPort)},
 			{flag: "ws-port", label: "WebSocket port", kind: fieldPort, modes: []string{"client", "standalone"}, input: port(cfg.WSPort)},
 			{flag: "passphrase", label: "Passphrase", kind: fieldSecret, modes: []string{"server", "client", "standalone"}, input: pass},
@@ -126,7 +127,7 @@ func (m setupModel) toConfig() (config, error) {
 		if f.kind == fieldPort && f.appliesTo(cfg.Mode) {
 			n, err := strconv.Atoi(v)
 			if err != nil {
-				return cfg, fmt.Errorf("%s must be a number (1-65535)", f.label)
+				return cfg, fmt.Errorf("%s must be a number", f.label)
 			}
 			switch f.flag {
 			case "srt-port":
@@ -135,6 +136,8 @@ func (m setupModel) toConfig() (config, error) {
 				cfg.SRTLAPort = n
 			case "udp-port":
 				cfg.UDPPort = n
+			case "srt-out-port":
+				cfg.SRTOutPort = n
 			case "bs-port":
 				cfg.BSPort = n
 			case "ws-port":

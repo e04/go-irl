@@ -106,42 +106,46 @@ func (s *tsShaper) emitCachedTablesLocked(out []byte) []byte {
 	return out
 }
 
-func (s *tsShaper) parsePATSectionLocked(sec []byte) {
+func patProgramPID(sec []byte) uint16 {
 	if len(sec) < 8 || sec[0] != 0x00 {
-		return
+		return 0
 	}
 	secLen := int(sec[1]&0x0F)<<8 | int(sec[2])
 	end := 3 + secLen - 4 // exclude 4-byte CRC32
 	if end > len(sec) || end < 8 {
-		return
+		return 0
 	}
 	for i := 8; i+4 <= end; i += 4 {
 		progNum := uint16(sec[i])<<8 | uint16(sec[i+1])
 		pid := (uint16(sec[i+2]&0x1F) << 8) | uint16(sec[i+3])
 		if progNum != 0 && pid != 0 {
-			if s.pmtPID != pid {
-				s.pmtPID = pid
-				s.pmt.reset()
-			}
-			return
+			return pid
 		}
+	}
+	return 0
+}
+
+func (s *tsShaper) parsePATSectionLocked(sec []byte) {
+	if pid := patProgramPID(sec); pid != 0 && s.pmtPID != pid {
+		s.pmtPID = pid
+		s.pmt.reset()
 	}
 }
 
-func (s *tsShaper) parsePMTSectionLocked(sec []byte) {
+func pmtStreams(sec []byte) (uint16, map[uint16]pidInfo) {
 	if len(sec) < 12 || sec[0] != 0x02 {
-		return
+		return 0, nil
 	}
 	secLen := int(sec[1]&0x0F)<<8 | int(sec[2])
 	end := 3 + secLen - 4 // exclude 4-byte CRC32
 	if end > len(sec) || end < 12 {
-		return
+		return 0, nil
 	}
-	s.pcrPID = (uint16(sec[8]&0x1F) << 8) | uint16(sec[9])
+	pcrPID := (uint16(sec[8]&0x1F) << 8) | uint16(sec[9])
 	progInfoLen := int(sec[10]&0x0F)<<8 | int(sec[11])
 	pos := 12 + progInfoLen
 	if pos > end {
-		return
+		return 0, nil
 	}
 
 	newStreams := make(map[uint16]pidInfo)
@@ -151,7 +155,7 @@ func (s *tsShaper) parsePMTSectionLocked(sec []byte) {
 		esInfoLen := int(sec[pos+3]&0x0F)<<8 | int(sec[pos+4])
 		pos += 5 + esInfoLen
 		if pos > end {
-			break
+			return 0, nil
 		}
 		kind := classifyStreamType(streamType)
 		if kind != streamUnknown {
@@ -159,6 +163,15 @@ func (s *tsShaper) parsePMTSectionLocked(sec []byte) {
 		}
 	}
 
+	return pcrPID, newStreams
+}
+
+func (s *tsShaper) parsePMTSectionLocked(sec []byte) {
+	pcrPID, newStreams := pmtStreams(sec)
+	if newStreams == nil {
+		return
+	}
+	s.pcrPID = pcrPID
 	// Purge state for PIDs removed or whose codec/kind changed.
 	for oldPID, oldInfo := range s.streams {
 		newInfo, exists := newStreams[oldPID]

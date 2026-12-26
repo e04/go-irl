@@ -48,7 +48,10 @@ The `go-irl` application supports several command line options to customize its 
   Port for the Browser Source web application. This is the port where the web interface for displaying stream statistics will be served. Available in `client` and `standalone` modes.
 
 - **`-udp-port`** (default: `5002`)  
-  Port for the UDP downstream. This is the port where the processed stream will be output for OBS to consume. Available in `client` and `standalone` modes.
+  Local UDP output for OBS Media Source. Set to `0` to disable. Available in `client` and `standalone` modes.
+
+- **`-srt-out-port`** (default: `5003`)<br>
+  Local SRT output (`127.0.0.1`) for [`obs-irl-source`](https://github.com/irlserver/obs-irl-source) and other local players. Set to `0` to disable (at least one of `-udp-port` or `-srt-out-port` must be enabled). Available in `client` and `standalone` modes.
 
 - **`-ws-port`** (default: `8888`)  
   WebSocket server port. This port is used for real-time communication between the stream processor and the browser source for displaying statistics and enabling automatic scene switching. Available in `client` and `standalone` modes.
@@ -93,15 +96,21 @@ First, configure OBS to receive the stream and use the bridge for stats and scen
 
 <img width="500" src="https://github.com/user-attachments/assets/d90b5a8f-1f70-4b68-a5c8-df5397d29bf9" />
 
-2.  **Add the Media Source (Video Feed):**
+2.  **Add the Video Source:**
 
-    - Go to the **`ONLINE`** scene.
-    - Add a new source by clicking the `+` button in the "Sources" dock and select **Media Source**.
-    - Give it a name (e.g., "SRTLA Stream").
-    - **Uncheck** the box for "Local File".
-    - In the "Input" field, enter `udp://127.0.0.1:5002`.
-    - In the "Input Format" field, enter `mpegts`.
-    - **IMPORTANT:** **Uncheck** the box for `Restart playback when source becomes active`. This prevents the video from stuttering every time when switches back to this scene.
+    **Option A: [IRL Source (`obs-irl-source`)](https://github.com/irlserver/obs-irl-source) (Recommended)**
+
+    - Install [`obs-irl-source`](https://github.com/irlserver/obs-irl-source) in OBS Studio.
+    - In the **`ONLINE`** scene, add an **IRL Source**.
+    - Select **Manual URL** and enter `srt://127.0.0.1:5003?mode=caller`.
+    - Click OK.
+
+    **Option B: Built-in Media Source**
+
+    - In the **`ONLINE`** scene, add a **Media Source**.
+    - **Uncheck** "Local File".
+    - Set **Input** to `udp://127.0.0.1:5002` and **Input Format** to `mpegts`.
+    - **Uncheck** `Restart playback when source becomes active`.
     - Click OK.
 
 <img width="800" src="https://github.com/user-attachments/assets/cecc8460-1fa0-420f-8310-9307849e9703" />

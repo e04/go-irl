@@ -243,6 +243,7 @@ func startStandalone(t *testing.T, passphrase string) *standalone {
 		"-srtla-port", strconv.Itoa(s.srtlaPort),
 		"-ws-port", strconv.Itoa(s.wsPort),
 		"-bs-port", strconv.Itoa(s.bsPort),
+		"-srt-out-port", "0",
 		"-udp-port", strconv.Itoa(s.udpPort),
 	}
 	if passphrase != "" {

@@ -148,7 +148,7 @@ func TestDashboardShowsUDPOutputStatus(t *testing.T) {
 		t.Fatalf("output not idle before any write:\n%s", view)
 	}
 
-	var out udpOutput
+	var out downstreamStats
 	out.record(start, nil)
 	out.record(start.Add(10*time.Millisecond), errors.New("write udp 127.0.0.1:1->127.0.0.1:5002: write: connection refused"))
 	out.record(start.Add(20*time.Millisecond), nil) // flapping success does not mean recovery
@@ -320,5 +320,18 @@ func TestNiceCeil(t *testing.T) {
 		if got := niceCeil(v); got != want {
 			t.Errorf("niceCeil(%v) = %v, want %v", v, got, want)
 		}
+	}
+}
+
+func TestDashboardLocalSRTOnly(t *testing.T) {
+	c := defaultTestConfig()
+	c.UDPPort = 0
+	c.SRTOutPort = 5003
+	now := time.Now()
+	d := newDashboardModel(c, now).resize(130, 50)
+	d = d.applyPoll(pollMsg{at: now, output: downstreamSnapshot{SRT: localSRTSnapshot{Active: true, Subscribers: 2, Dropped: 7}}})
+	view := d.View()
+	if !strings.Contains(view, "2 subscribers") || !strings.Contains(view, "7 drops") || strings.Contains(view, "UDP out") || strings.Contains(view, "UDP downstream") {
+		t.Fatalf("unexpected dashboard:\n%s", view)
 	}
 }

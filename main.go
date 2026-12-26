@@ -24,7 +24,8 @@ var (
 
 	bsPort     = flag.Int("bs-port", 9999, "Port for the Browser Source web app (client/standalone)")
 	wsPort     = flag.Int("ws-port", 8888, "WebSocket server port (client/standalone)")
-	udpPort    = flag.Int("udp-port", 5002, "Port for the UDP down stream (client/standalone)")
+	udpPort    = flag.Int("udp-port", 5002, "Port for the UDP downstream (client/standalone, 0 to disable)")
+	srtOutPort = flag.Int("srt-out-port", 5003, "Port for the local SRT downstream (client/standalone, 0 to disable)")
 	passphrase = flag.String("passphrase", "", "Passphrase for SRT stream encryption")
 	insecure   = flag.Bool("insecure", false, "Allow server mode to run without a passphrase (anyone can publish or watch the stream)")
 
@@ -123,9 +124,9 @@ func runCLI(cfg config) {
 
 // runHooks lets the TUI observe a running mode.
 type runHooks struct {
-	onStats func([]byte)    // statistics broadcast to the Browser Source (client/standalone)
-	onRelay func(*srtRelay) // called once the relay is listening (server)
-	output  *udpOutput      // records UDP downstream writes (client/standalone)
+	onStats func([]byte)     // statistics broadcast to the Browser Source (client/standalone)
+	onRelay func(*srtRelay)  // called once the relay is listening (server)
+	output  *downstreamStats // tracks local outputs (client/standalone)
 }
 
 // runMode starts the components for cfg's mode and blocks until ctx is done
@@ -185,7 +186,7 @@ func runClientMode(ctx context.Context, cfg config, hooks runHooks) error {
 	if err := startBrowserSource(cfg.BSPort, errCh); err != nil {
 		return err
 	}
-	if err := runSrtProxy(fromAddr, cfg.udpOutputURL(), cfg.WSPort, telemetryAddr, hooks.onStats, hooks.output); err != nil {
+	if err := runSrtProxy(fromAddr, cfg.udpOutputURL(), cfg.SRTOutPort, cfg.WSPort, telemetryAddr, hooks.onStats, hooks.output); err != nil {
 		return err
 	}
 	return waitForEither(ctx, errCh)
@@ -206,7 +207,7 @@ func runStandaloneMode(ctx context.Context, cfg config, hooks runHooks) error {
 	if err := startSrtla(uint(cfg.SRTLAPort), "127.0.0.1", uint(internalSrtPort), cfg.Verbose); err != nil {
 		return err
 	}
-	if err := runSrtProxy(fromAddr, cfg.udpOutputURL(), cfg.WSPort, "", hooks.onStats, hooks.output); err != nil {
+	if err := runSrtProxy(fromAddr, cfg.udpOutputURL(), cfg.SRTOutPort, cfg.WSPort, "", hooks.onStats, hooks.output); err != nil {
 		return err
 	}
 	return waitForEither(ctx, errCh)

@@ -24,6 +24,12 @@ func TestConfigValidate(t *testing.T) {
 		{name: "server bad port", modify: func(c *config) { c.Mode = "server"; c.Insecure = true; c.SRTPort = 70000 }, wantErr: "-srt-port"},
 		{name: "client without host", modify: func(c *config) { c.Mode = "client"; c.SRTHost = "" }, wantErr: "-srt-host"},
 		{name: "client bad udp port", modify: func(c *config) { c.Mode = "client"; c.UDPPort = 0 }, wantErr: "-udp-port"},
+		{name: "standalone srt out port valid", modify: func(c *config) { c.SRTOutPort = 5003 }},
+		{name: "standalone srt out port disabled", modify: func(c *config) { c.SRTOutPort = 0 }},
+		{name: "standalone srt out port bad", modify: func(c *config) { c.SRTOutPort = 70000 }, wantErr: "-srt-out-port"},
+		{name: "standalone srt out conflicts udp", modify: func(c *config) { c.SRTOutPort = 5002 }, wantErr: "-srt-out-port and -udp-port"},
+		{name: "standalone srt out conflicts srtla", modify: func(c *config) { c.SRTOutPort = 5000 }, wantErr: "-srt-out-port and -srtla-port"},
+		{name: "client srt out conflicts udp", modify: func(c *config) { c.Mode = "client"; c.SRTOutPort = 5002 }, wantErr: "-srt-out-port and -udp-port"},
 		{name: "server ignores bs port", modify: func(c *config) { c.Mode = "server"; c.Insecure = true; c.BSPort = 0 }},
 	}
 	for _, tt := range tests {
@@ -52,11 +58,44 @@ func TestConfigCommandLine(t *testing.T) {
 	c.Verbose = true
 
 	got := c.commandLine()
-	want := "go-irl -mode client -srt-host vps.example.com -srt-port 5001 -bs-port 9999 -ws-port 8888 -udp-port 5002 -passphrase ****"
+	want := "go-irl -mode client -srt-host vps.example.com -srt-port 5001 -bs-port 9999 -ws-port 8888 -udp-port 5002 -srt-out-port 0 -passphrase ****"
 	if got != want {
 		t.Fatalf("commandLine() =\n%s\nwant\n%s", got, want)
 	}
 	if strings.Contains(got, "secret") {
 		t.Fatal("commandLine leaks the passphrase")
+	}
+
+	c.SRTOutPort = 5003
+	if got := c.srtOutputURL(); got != "srt://127.0.0.1:5003?mode=caller" {
+		t.Fatalf("srtOutputURL() = %q", got)
+	}
+	if !strings.Contains(c.commandLine(), "-srt-out-port 5003") {
+		t.Fatalf("commandLine() missing -srt-out-port: %s", c.commandLine())
+	}
+}
+
+func TestOutputModes(t *testing.T) {
+	for _, mode := range []string{"client", "standalone"} {
+		c := defaultTestConfig()
+		c.Mode = mode
+		if !strings.Contains(c.commandLine(), "-srt-out-port 0") {
+			t.Error(c.commandLine())
+		}
+		c.UDPPort = 0
+		if c.validate() == nil {
+			t.Error("both outputs disabled")
+		}
+		c.SRTOutPort = 5003
+		if err := c.validate(); err != nil {
+			t.Error(err)
+		}
+		if c.udpOutputURL() != "" || !strings.Contains(c.commandLine(), "-udp-port 0") {
+			t.Error(c.commandLine())
+		}
+		c.UDPPort = -1
+		if c.validate() == nil {
+			t.Error("negative UDP port accepted")
+		}
 	}
 }

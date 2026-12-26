@@ -63,7 +63,7 @@ func (s *logSink) snapshot() []string {
 type tuiBridge struct {
 	events chan tea.Msg
 	relay  atomic.Pointer[srtRelay]
-	output udpOutput
+	output downstreamStats
 }
 
 func newTUIBridge() *tuiBridge {
@@ -155,7 +155,7 @@ type (
 		at     time.Time
 		groups []srtlaGroupInfo
 		relay  *relaySnapshot
-		output udpOutputSnapshot
+		output downstreamSnapshot
 	}
 )
 

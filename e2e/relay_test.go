@@ -44,6 +44,7 @@ func startClient(t *testing.T, name string, srtPort int, pass string) *goIRLClie
 		"-srt-port", strconv.Itoa(srtPort),
 		"-ws-port", strconv.Itoa(wsPort),
 		"-bs-port", strconv.Itoa(freeTCPPort(t)),
+		"-srt-out-port", "0",
 		"-udp-port", strconv.Itoa(udpPort),
 		"-passphrase", pass)
 	c.waitLog(t, `WebSocket server address`, 1, 10*time.Second)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"syscall"
 	"time"
 
 	srt "github.com/datarhei/gosrt"
@@ -183,16 +185,67 @@ func handleWebSocket(hub *hub, w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-// runSrtProxy forwards the SRT stream at from to the UDP address to. When
-// wsPort is set, statistics are broadcast over WebSocket and passed to
-// onStats. Startup errors are returned; after that the proxy keeps running,
-// reconnecting the SRT reader and dropping packets the UDP output rejects.
-// Write results are recorded in out (if non-nil) instead of being logged.
-func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onStats func([]byte), out *udpOutput) error {
+// A busy optional listener must not stop an existing UDP deployment.
+func openDownstreams(to string, port int, out *downstreamStats) (io.WriteCloser, *localSRTServer, error) {
+	var w io.WriteCloser
+	var local *localSRTServer
+	var err error
+	if to != "" {
+		w, err = openUDPWriter(to)
+		if err != nil {
+			return nil, nil, fmt.Errorf("to: %w", err)
+		}
+	}
+	if port > 0 {
+		local, err = startLocalSRTServer(port)
+		if err != nil {
+			if w == nil || !errors.Is(err, syscall.EADDRINUSE) {
+				if w != nil {
+					w.Close()
+				}
+				return nil, nil, err
+			}
+			log.Printf("Local SRT unavailable (%v). Continuing with UDP only. Change -srt-out-port or set it to 0.", err)
+		}
+	}
+	if w == nil && local == nil {
+		return nil, nil, fmt.Errorf("no downstream enabled")
+	}
+	if out != nil {
+		out.mu.Lock()
+		out.local = local
+		out.snap.SRT.Unavailable = port > 0 && local == nil
+		out.mu.Unlock()
+	}
+	return w, local, nil
+}
+
+// runSrtProxy sends shaped data to UDP, local SRT, or both. The upstream
+// reader reconnects independently of local subscribers and UDP write errors.
+func runSrtProxy(from string, to string, srtOutPort int, wsPort int, telemetryFrom string, onStats func([]byte), out *downstreamStats) error {
+	w, localSRT, err := openDownstreams(to, srtOutPort, out)
+	if err != nil {
+		return err
+	}
+	downstream := fanoutWriter{primary: w}
+	if localSRT != nil {
+		downstream.secondary = localSRT
+	}
+	// SRT-only writes do not contribute to UDP statistics.
+	if w == nil {
+		out = nil
+	}
+	closeOutputs := func() {
+		if w != nil {
+			w.Close()
+		}
+		localSRT.Close()
+	}
 	var hub *hub
 	if wsPort > 0 {
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", wsPort))
 		if err != nil {
+			closeOutputs()
 			return fmt.Errorf("failed to start WebSocket server: %w", err)
 		}
 
@@ -216,11 +269,6 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 		go runStatsTelemetry(telemetryFrom, hub)
 	}
 
-	w, err := openUDPWriter(to)
-	if err != nil {
-		return fmt.Errorf("to: %w", err)
-	}
-
 	stats := &readerStats{}
 	if hub != nil && !useRemoteStats {
 		go stats.run(hub, time.Second)
@@ -230,20 +278,20 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 
 	// Periodically emit silent ADTS AAC frames when real audio stalls during an
 	// active session so OBS Media Source's audio clock does not starve.
-	// TickAndWrite and ProcessAndWrite share the shaper's mutex so UDP packets
-	// are always sent in exact CC and PTS order.
+	// TickAndWrite and ProcessAndWrite share the shaper's mutex so downstream
+	// packets are always sent in exact CC and PTS order.
 	go func() {
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
 		for now := range ticker.C {
-			if wrote, err := shaper.TickAndWrite(w, now); wrote {
+			if wrote, err := shaper.TickAndWrite(downstream, now); wrote {
 				out.record(now, err)
 			}
 		}
 	}()
 
 	go func() {
-		defer w.Close()
+		defer closeOutputs()
 
 		for {
 			r, err := openSrtStream(from)
@@ -262,20 +310,21 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 				if err != nil {
 					log.Printf("SRT reader error: %v. Attempting to reconnect...", err)
 					shaper.EndSession()
+					localSRT.DisconnectClients()
 					stats.setReader(nil)
 					conn.Close()
 					break
 				}
 
 				now := time.Now()
-				// ProcessAndWrite completes the UDP write before p.Decommission()
+				// ProcessAndWrite completes the downstream writes before p.Decommission()
 				// returns the buffer to gosrt's pool, keeping non-MPEG-TS
 				// passthrough safe from buffer reuse.
 				// UDP output is best effort: while nothing listens on the
 				// port (e.g. the player is not running yet) writes fail with
 				// "connection refused", so drop the packet and carry on.
 				// The state is shown in the TUI rather than logged.
-				if wrote, err := shaper.ProcessAndWrite(w, p.Data(), gap, now); wrote {
+				if wrote, err := shaper.ProcessAndWrite(downstream, p.Data(), gap, now); wrote {
 					out.record(now, err)
 				}
 				p.Decommission()
@@ -286,14 +335,16 @@ func runSrtProxy(from string, to string, wsPort int, telemetryFrom string, onSta
 	return nil
 }
 
-// udpOutput tracks the results of writes to the UDP downstream.
-// A nil *udpOutput ignores records.
-type udpOutput struct {
-	mu   sync.Mutex
-	snap udpOutputSnapshot
+// downstreamStats combines UDP write results and local SRT subscriber statistics.
+// A nil *downstreamStats ignores records.
+type downstreamStats struct {
+	mu    sync.Mutex
+	snap  downstreamSnapshot
+	local *localSRTServer
 }
 
-type udpOutputSnapshot struct {
+type downstreamSnapshot struct {
+	SRT     localSRTSnapshot
 	LastOK  time.Time // last successful write
 	LastErr time.Time // last failed write
 	Err     string    // error of the last failed write
@@ -305,7 +356,7 @@ type udpOutputSnapshot struct {
 // successful write does not mean the output recovered.
 const udpOutputErrorHold = 2 * time.Second
 
-func (o *udpOutput) record(at time.Time, err error) {
+func (o *downstreamStats) record(at time.Time, err error) {
 	if o == nil {
 		return
 	}
@@ -319,10 +370,14 @@ func (o *udpOutput) record(at time.Time, err error) {
 	}
 }
 
-func (o *udpOutput) snapshot() udpOutputSnapshot {
+func (o *downstreamStats) snapshot() downstreamSnapshot {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.snap
+	snap := o.snap
+	if o.local != nil {
+		snap.SRT = o.local.snapshot()
+	}
+	return snap
 }
 
 // srtPeerIdleTimeout is how long an SRT connection survives without hearing

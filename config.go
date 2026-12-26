@@ -16,6 +16,7 @@ type config struct {
 	BSPort     int
 	WSPort     int
 	UDPPort    int
+	SRTOutPort int
 	Passphrase string
 	Insecure   bool
 	Verbose    bool
@@ -30,6 +31,7 @@ func configFromFlags() config {
 		BSPort:     *bsPort,
 		WSPort:     *wsPort,
 		UDPPort:    *udpPort,
+		SRTOutPort: *srtOutPort,
 		Passphrase: *passphrase,
 		Insecure:   *insecure,
 		Verbose:    *verbose,
@@ -72,14 +74,20 @@ func (c config) validate() error {
 			return fmt.Errorf("-srt-port and -srtla-port must be different")
 		}
 	case "client":
-		if err := c.requirePorts(namedPort{"srt-port", c.SRTPort}, namedPort{"bs-port", c.BSPort}, namedPort{"ws-port", c.WSPort}, namedPort{"udp-port", c.UDPPort}); err != nil {
+		if err := c.requirePorts(namedPort{"srt-port", c.SRTPort}, namedPort{"bs-port", c.BSPort}, namedPort{"ws-port", c.WSPort}); err != nil {
+			return err
+		}
+		if err := c.validateOutputs(false); err != nil {
 			return err
 		}
 		if c.SRTHost == "" {
 			return fmt.Errorf("client mode requires -srt-host")
 		}
 	case "standalone":
-		if err := c.requirePorts(namedPort{"srtla-port", c.SRTLAPort}, namedPort{"bs-port", c.BSPort}, namedPort{"ws-port", c.WSPort}, namedPort{"udp-port", c.UDPPort}); err != nil {
+		if err := c.requirePorts(namedPort{"srtla-port", c.SRTLAPort}, namedPort{"bs-port", c.BSPort}, namedPort{"ws-port", c.WSPort}); err != nil {
+			return err
+		}
+		if err := c.validateOutputs(true); err != nil {
 			return err
 		}
 	default:
@@ -121,8 +129,43 @@ func (c config) browserSourceURL() string {
 	return fmt.Sprintf("http://localhost:%d/app?wsport=%d&onlineSceneName=ONLINE&offlineSceneName=OFFLINE&type=simple", c.BSPort, c.WSPort)
 }
 
+func (c config) validateOutputs(checkSRTLA bool) error {
+	if c.UDPPort != 0 && !validPort(c.UDPPort) {
+		return fmt.Errorf("-udp-port must be 0 to disable or 1-65535")
+	}
+	if c.UDPPort == 0 && c.SRTOutPort == 0 {
+		return fmt.Errorf("enable at least one of -udp-port or -srt-out-port")
+	}
+	if checkSRTLA && c.UDPPort == c.SRTLAPort {
+		return fmt.Errorf("-udp-port and -srtla-port must be different")
+	}
+	if c.SRTOutPort == 0 {
+		return nil
+	}
+	if !validPort(c.SRTOutPort) {
+		return fmt.Errorf("%s mode requires -srt-out-port (0 to disable, or 1-65535)", c.normalizedMode())
+	}
+	if c.SRTOutPort == c.UDPPort {
+		return fmt.Errorf("-srt-out-port and -udp-port must be different")
+	}
+	if checkSRTLA && c.SRTOutPort == c.SRTLAPort {
+		return fmt.Errorf("-srt-out-port and -srtla-port must be different")
+	}
+	return nil
+}
+
 func (c config) udpOutputURL() string {
+	if c.UDPPort == 0 {
+		return ""
+	}
 	return fmt.Sprintf("udp://127.0.0.1:%d", c.UDPPort)
+}
+
+func (c config) srtOutputURL() string {
+	if c.SRTOutPort <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("srt://127.0.0.1:%d?mode=caller", c.SRTOutPort)
 }
 
 // commandLine returns the go-irl invocation equivalent to c, listing only the
@@ -143,11 +186,13 @@ func (c config) commandLine() string {
 		addInt("bs-port", c.BSPort)
 		addInt("ws-port", c.WSPort)
 		addInt("udp-port", c.UDPPort)
+		addInt("srt-out-port", c.SRTOutPort)
 	case "standalone":
 		addInt("srtla-port", c.SRTLAPort)
 		addInt("bs-port", c.BSPort)
 		addInt("ws-port", c.WSPort)
 		addInt("udp-port", c.UDPPort)
+		addInt("srt-out-port", c.SRTOutPort)
 	}
 	if c.Passphrase != "" {
 		args = append(args, "-passphrase", "****")

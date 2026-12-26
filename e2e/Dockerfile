@@ -1,7 +1,7 @@
 # Toolchain for the E2E suite: Go plus srtla_send built from irlserver/srtla.
 # srtla_send is Linux-only (SOCK_NONBLOCK, endian.h), so non-Linux hosts run
 # the suite in this image via e2e/run-docker.sh.
-FROM golang:1.24-bookworm
+FROM golang:1.26-bookworm
 
 # Keep in sync with SRTLA_REF in .github/workflows/test.yml.
 ARG SRTLA_REF=b8359bc80ce99ac4fc8f603cfa455cdd0a0a4241
